@@ -1,170 +1,146 @@
 # NyayaMitra (न्यायमित्र)
 
 **Agentic AI legal information platform for Indian citizens.**
-*Nyaya = justice, Mitra = friend — legal help that explains, not lectures.*
 
-NyayaMitra is a six-stage LangGraph pipeline that helps people understand
-their legal rights and the procedures that apply to them, in their own
-language, grounded in official Indian legal sources — and honest about
-when it isn't confident enough to answer.
+*Nyaya = justice, Mitra = friend — legal information that explains, not lectures.*
 
-It is **not** a lawyer replacement and does not claim to reduce judicial
-backlog. It aims at a narrower, real problem: legal information in India
-is scattered, dense, and mostly in English, and that gap causes real
-confusion before people ever reach a lawyer.
+NyayaMitra is an AI-powered legal information platform intended to help Indian citizens understand legal rights and procedures in accessible language. It uses a LangGraph workflow and retrieval-augmented generation (RAG) to produce responses using relevant legal source documents, with scope checks and confidence-aware response handling.
+
+NyayaMitra provides **legal information, not legal advice**. It is not a replacement for a lawyer or registered legal professional.
 
 ---
 
 ## Why this exists
 
-Ordinary citizens struggle to understand legal issues, identify the
-applicable law, and figure out the correct procedure — not because the
-law is unknowable, but because it's written for lawyers and locked behind
-language and jargon. NyayaMitra doesn't try to solve the justice system;
-it tries to make the first step — understanding what's actually going on —
-less confusing.
+Legal information can be difficult to locate and understand because laws and procedures are often written in technical language. NyayaMitra aims to make the initial process of understanding a legal issue less confusing through a conversational interface and multilingual response generation.
 
 ## Architecture
 
-```
+```text
 User Query
-    │
-    ▼
-Scope & Safety Gate ──(out of scope/unsafe)──► Rejection
-    │
-    ▼
-Intent Agent  ◄── session state (PostgreSQL)
-    │
-    ├──(needs more info)──► Follow-up Agent ──► (waits for reply)
-    │
-    ▼
-Retrieval Agent ── searches ONE domain-specific FAISS collection
-    │
-    ▼
-Reasoning & Validation Agent ── grounds answer, self-audits, scores confidence
-    │
-    ▼
-Response Agent ── language, tone, structure, non-negotiable disclaimer
+    |
+    v
+Scope & Safety Gate
+    |---- Out of scope / unsafe ----> Rejection
+    |
+    v
+Intent Agent
+    |
+    |---- Needs more information ----> Follow-up Agent
+    |                                      |
+    |                                      v
+    |                                  Wait for reply
+    |
+    v
+Retrieval Agent
+    |---- Searches the relevant domain-specific FAISS index
+    |
+    v
+Reasoning & Validation Agent
+    |---- Checks the generated answer against retrieved material
+    |---- Evaluates confidence
+    |
+    v
+Response Agent
+    |---- Formats the response in the detected language
+    |---- Includes the informational-use disclaimer
 ```
 
-Full breakdown: [`docs/architecture.md`](docs/architecture.md)
-Why each decision was made: [`docs/design-decisions.md`](docs/design-decisions.md)
+The workflow also includes follow-up validation and session-state handling.
+
+Full breakdown: [`docs/architecture.md`](docs/architecture.md)  
+Design rationale: [`docs/design-decisions.md`](docs/design-decisions.md)
 
 ## Tech stack
 
-| Layer | Choice |
+| Layer | Technology |
 |---|---|
 | Orchestration | LangGraph (`StateGraph`, conditional routing) |
-| LLM + embeddings | Gemini API (`google-genai` SDK) — `gemini-3.1-flash-lite` / `gemini-3.5-flash` / `gemini-embedding-001` |
+| LLM | Gemini API using the `google-genai` SDK |
+| Default generation model in the supplied configuration | `gemini-3.1-flash-lite` |
+| Embeddings | `gemini-embedding-001` |
 | Backend | FastAPI |
-| Database | PostgreSQL + SQLAlchemy |
-| Vector search | FAISS (per-domain indexes) |
-| Frontend | Next.js (App Router), plain CSS |
+| Database access layer | SQLAlchemy |
+| Vector search | FAISS (domain-specific indexes) |
+| Frontend | Next.js (App Router), CSS |
 | PDF parsing | pdfplumber |
 | Language detection | langdetect |
 
-All of the above run on the **free tier** — see [`SETUP.md`](SETUP.md) for
-API key setup. No paid services required to build or run this locally.
+The database connection is configured through `DATABASE_URL`. The supplied setup documentation describes SQLite as an option. Check your local `.env` and `backend/config.py` to confirm which database URL your local copy is using; this README does not claim that a particular database is currently active or populated.
+
+Model names and other settings can be changed through environment variables. Refer to `backend/config.py` and `.env.example`.
 
 ## Languages
 
-English, Hindi, Marathi — the knowledge base stays in English (the authoritative language for Indian
-statutes); multilingual support happens at the query and response layer
-via cross-lingual embeddings and language-aware generation. See
-`docs/design-decisions.md` for why this is more scalable than maintaining
-a translated knowledge base per language.
+The backend configuration lists these supported language codes:
 
-## Domains covered
+- English
+- Hindi
+- Marathi
+- Bengali
+- Tamil
+- Telugu
+- Gujarati
+- Kannada
 
-Consumer, Labour, and Cyber are the Phase 0-2 domains (clearest citizen
-value, clearest procedures). Property, Family, and Criminal are structured
-identically and can be added by following the same knowledge-base pattern
-— see `knowledge_base_raw/README.md`.
+Hindi and Marathi have been tested end-to-end. The presence of the other languages in the configuration should not be interpreted as confirmation that each has been fully tested.
+
+The knowledge-base documents are intended to be in English, while multilingual handling takes place in the query and response workflow.
+
+## Legal domains
+
+The backend configuration defines these domain values:
+
+- Consumer
+- Labour
+- Cyber
+
+
+The supplied repository contains knowledge-base folder structures for Consumer, Labour, and Cyber. It does not include populated legal source-document collections or generated FAISS indexes. The `indexes/` directory contains only a placeholder file in the supplied archive.
+
+Accordingly, configured domains should not be confused with populated knowledge bases or retrieval-tested domains. Domain-specific indexes need to be generated locally from source documents using the ingestion pipeline.
 
 ## What makes this different from a typical RAG chatbot
 
-1. **Self-auditing reasoning.** The Reasoning & Validation Agent drafts an
-   answer, then explicitly checks its own draft against the retrieved
-   sources and strips out anything not actually supported — the most
-   common failure mode in legal-information tools is a confidently wrong
-   answer, and this is the architectural attempt to catch that before the
-   user sees it.
-2. **Confidence that routes, not just displays.** Low confidence doesn't
-   just show a badge — it changes what response the user gets, routing to
-   an honest "here's who to actually contact" answer instead of a guess.
-3. **Domain-scoped retrieval.** Six FAISS collections, not one. The
-   Retrieval Agent never searches the whole knowledge base — only the
-   collection matching the identified domain.
-4. **Multilingual by architecture, not bolted on.** One knowledge base,
-   cross-lingual embeddings, and a Response Agent that generates natively
-   in the target language rather than translating a pre-written English
-   answer.
-5. **A scope gate that says no.** Most student RAG projects assume every
-   input is a valid, answerable question. This one explicitly checks
-   before doing anything else.
+1. **Reasoning and validation:** The workflow includes a reasoning and validation component that checks a draft response against retrieved material and evaluates confidence.
+2. **Confidence-aware handling:** Confidence evaluation is used in response handling; low-confidence results should not be presented as certain answers.
+3. **Domain-specific retrieval:** The retrieval component searches the index associated with the selected legal domain.
+4. **Multilingual handling:** The application configuration includes multiple languages, with Hindi and Marathi tested end-to-end.
+5. **Scope and safety checks:** A scope and safety gate checks whether a query is appropriate for the platform before the main workflow proceeds.
 
 ## Project structure
 
-```
+```text
 nyayamitra/
 ├── backend/
-│   ├── agents/        → the six agents + shared LLM client
-│   ├── graph/          → LangGraph state schema + workflow wiring
-│   ├── api/routes/       → FastAPI endpoints
-│   ├── db/                → SQLAlchemy models
-│   ├── knowledge_base/      → ingestion pipeline + retriever
-│   ├── utils/                 → language detection, disclaimer, formatting
-│   └── scripts/                 → standalone test scripts
-├── frontend/          → Next.js chat UI
-├── knowledge_base_raw/  → where you put manually-downloaded source documents
-├── indexes/               → generated FAISS indexes (gitignored, rebuild locally)
-└── docs/                    → architecture + design rationale
+│   ├── agents/             → scope, intent, follow-up, retrieval,
+│   │                         reasoning, response and validation components
+│   ├── graph/              → LangGraph state and workflow
+│   ├── api/routes/         → FastAPI endpoints
+│   ├── db/                 → SQLAlchemy database layer and models
+│   ├── knowledge_base/     → document ingestion and retrieval
+│   ├── utils/              → supporting utilities
+│   └── scripts/            → standalone test scripts
+├── frontend/               → Next.js chat interface
+├── knowledge_base_raw/     → location for legal source documents
+├── indexes/                → generated FAISS indexes (not included)
+└── docs/                   → architecture and design documentation
 ```
 
 ## Setup
 
-Full step-by-step instructions: **[`SETUP.md`](SETUP.md)**. Short version:
+Follow [`SETUP.md`](SETUP.md) for environment configuration, dependency installation, database configuration, document preparation, ingestion, and running the backend and frontend.
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env              # add your free Gemini API key
-docker compose up -d               # starts PostgreSQL
-# download Consumer domain documents into knowledge_base_raw/consumer/ (see its README)
-python -m backend.knowledge_base.ingestion.run_ingestion --domain consumer
-python -m backend.scripts.test_retrieval consumer "how do I file a complaint"
-uvicorn backend.main:app --reload --port 8000
-# in a second terminal:
-cd frontend && npm install && npm run dev
-```
-
-## Roadmap
-
-- [x] Architecture design and agent responsibilities finalized
-- [x] LangGraph pipeline, FastAPI backend, PostgreSQL persistence
-- [x] Ingestion pipeline (loader → section-aware chunker → embedder)
-- [x] Next.js chat frontend with structured response cards
-- [ ] Consumer domain knowledge base populated and retrieval-tested
-- [ ] Labour + Cyber domains added
-- [ ] Hindi + Marathi verified end-to-end
-- [ ] Remaining five languages added
-- [ ] Evaluation set (100+ known questions) run against the system
-- [ ] Property, Family, Criminal domains
+You will need to configure a Gemini API key and a valid database connection. Legal source documents must be added to the relevant `knowledge_base_raw/` folders and ingested locally before the corresponding retrieval indexes are available. The source documents and generated FAISS indexes are not included in this repository.
 
 ## Limitations & ethical notes
 
-- This is legal **information**, never legal advice — enforced both by a
-  standing disclaimer on every response and by wording rules in the
-  Response Agent's prompt (never "you should," always "the law provides").
-- Not a substitute for a lawyer. Every response points toward free legal
-  aid (District Legal Services Authority) or a registered advocate.
-- Knowledge base accuracy depends entirely on what's ingested and how
-  current it is — laws get amended; see the BNS/BNSS/BSA note in
-  `knowledge_base_raw/README.md` for a real example of exactly this kind
-  of change.
-- Not deployed publicly. This is a local, portfolio-and-learning project;
-  it has not undergone the legal, security, or scale review that a public
-  legal-information service serving real citizens would require.
+- NyayaMitra provides legal **information**, not legal advice.
+- It is not a substitute for a lawyer or registered legal professional.
+- Answer quality depends on the relevance, completeness, and currency of the source documents added to the knowledge base.
+- The application has not been deployed publicly.
+- This is a local portfolio and learning project. It has not undergone the legal, security, or scalability review required for a public legal-information service.
 
 ## License
 
-MIT — see `LICENSE`.
+MIT — see [`LICENSE`](LICENSE).
